@@ -81,6 +81,8 @@ Deploy-এর পর APK-তে `www/app.js`-এ `API_BASE` বসান:
 | `GET /users?q=` | সদস্য তালিকা (Bearer) |
 | `GET /photos`, `POST /photos`, `GET /photos/:id`, `DELETE /photos/:id` | ফটো ফিড |
 | `POST /calls`, `GET /calls/incoming`, `POST /calls/:id/answer`, `POST /calls/:id/ice`, `GET /calls/:id`, `POST /calls/:id/end` | WebRTC signaling (শুধু signaling, মিডিয়া peer-to-peer, রেকর্ড হয় না) |
+| `POST /messages` | টেক্সট মেসেজ পাঠানো (Bearer): `{toUserId, text}` — শুধু টেক্সট, সর্বোচ্চ ২০০০ অক্ষর |
+| `GET /messages?with=<userId অথবা phone>` | একজনের সাথে কথার ইতিহাস (Bearer), পুরনো মেসেজ আগে |
 
 সব error: `{ "message": "<বাংলা বার্তা>" }`।
 

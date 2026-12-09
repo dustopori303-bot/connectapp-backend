@@ -7,6 +7,7 @@
  *  - GET /photos, POST /photos, GET /photos/:id, DELETE /photos/:id
  *  - POST /calls, GET /calls/incoming, POST /calls/:id/answer,
  *    POST /calls/:id/ice, GET /calls/:id, POST /calls/:id/end
+ *  - POST /messages, GET /messages?with=<userId|phone> (1-to-1 text chat)
  *  - GET /health
  *
  * Security, enforced here on the server:
@@ -20,6 +21,8 @@
  *  - Photos: random filenames, max 5 MB, served only to logged-in members.
  *  - Calls: signaling only (offer/answer/ICE). Media is peer-to-peer;
  *    this server never records audio/video.
+ *  - Messages: text only (max 2000 characters), 1-to-1 between two
+ *    registered members. No media in messages.
  *  - No OTP / SMS. The user removed OTP — do not add it back.
  *  - No literal "100% secure" claim anywhere. No automated check can
  *    give a literal 100% guarantee.
@@ -48,6 +51,7 @@ fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_BODY_BYTES = 12 * 1024 * 1024;
+const MAX_MESSAGE_CHARS = 2000;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_WRONG_PASSWORDS = 5;
@@ -395,6 +399,56 @@ async function handle(req, res) {
         try { fs.unlinkSync(path.join(UPLOAD_DIR, path.basename(row.filename))); } catch { /* already gone */ }
         return sendJson(res, 200, { ok: true });
       }
+    }
+
+    /* --- messages: send (text only, 1-to-1) --- */
+    if (req.method === 'POST' && pathname === '/messages') {
+      const user = requireAuth(req, res);
+      if (!user) return;
+      const body = await readJson(req);
+      const text = typeof body.text === 'string' ? body.text.trim() : '';
+      if (!text) return fail(res, 400, 'মেসেজ খালি পাঠানো যাবে না');
+      if (text.length > MAX_MESSAGE_CHARS) return fail(res, 400, 'মেসেজ সর্বোচ্চ ২০০০ অক্ষরের হতে পারে');
+      // Receiver: user id (toUserId / to) or phone number (toPhone).
+      const toUserId = body.toUserId || body.to || null;
+      const toPhone = body.toPhone || null;
+      const receiver = toUserId
+        ? db.prepare('SELECT id FROM users WHERE id = ?').get(String(toUserId))
+        : toPhone
+          ? db.prepare('SELECT id FROM users WHERE phone = ?').get(String(toPhone).trim())
+          : null;
+      if (!receiver) return fail(res, 404, 'যাকে মেসেজ পাঠাচ্ছেন তাকে পাওয়া যায়নি');
+      if (receiver.id === user.userId) return fail(res, 400, 'নিজেকে মেসেজ পাঠানো যাবে না');
+      const id = newId('m');
+      const now = Date.now();
+      db.prepare('INSERT INTO messages (id, senderId, receiverId, text, createdAt) VALUES (?,?,?,?,?)')
+        .run(id, user.userId, receiver.id, text, now);
+      return sendJson(res, 201, {
+        id, senderId: user.userId, receiverId: receiver.id,
+        text, createdAt: new Date(now).toISOString(), mine: true,
+      });
+    }
+
+    /* --- messages: conversation history with one member --- */
+    if (req.method === 'GET' && pathname === '/messages') {
+      const user = requireAuth(req, res);
+      if (!user) return;
+      const withParam = (url.searchParams.get('with') || '').trim();
+      if (!withParam) return fail(res, 400, 'কার সাথে কথা দেখতে চান তা দিন');
+      const other = db.prepare('SELECT id FROM users WHERE id = ?').get(withParam)
+        || db.prepare('SELECT id FROM users WHERE phone = ?').get(withParam);
+      if (!other) return fail(res, 404, 'যার সাথে কথা দেখতে চান তাকে পাওয়া যায়নি');
+      if (other.id === user.userId) return fail(res, 400, 'নিজের সাথে কথা দেখা যাবে না');
+      const rows = db.prepare(
+        `SELECT * FROM messages
+         WHERE (senderId = ? AND receiverId = ?) OR (senderId = ? AND receiverId = ?)
+         ORDER BY createdAt ASC, id ASC LIMIT 200`,
+      ).all(user.userId, other.id, other.id, user.userId);
+      return sendJson(res, 200, rows.map((r) => ({
+        id: r.id, senderId: r.senderId, receiverId: r.receiverId,
+        text: r.text, createdAt: new Date(r.createdAt).toISOString(),
+        mine: r.senderId === user.userId,
+      })));
     }
 
     /* --- calls: create --- */

@@ -209,6 +209,56 @@ async function runTests() {
   data = await j(res);
   check('POST /calls/:id/end works', res.status === 200 && data.status === 'ended', `${res.status}`);
 
+  // 12b. Messages: send + list between two users, validation, auth
+  res = await fetch(`${BASE}/messages`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ toUserId: user2.user.id, text: 'সালাম, কেমন আছেন?' }),
+  });
+  data = await j(res);
+  check('POST /messages sends text (201)', res.status === 201 && !!data.id && data.text === 'সালাম, কেমন আছেন?', `${res.status} ${JSON.stringify(data)}`);
+  const msgId = data.id;
+  res = await fetch(`${BASE}/messages?with=${user2.user.id}`, { headers: { Authorization: `Bearer ${token}` } });
+  data = await j(res);
+  check('GET /messages?with= lists sent message (mine=true)', res.status === 200 && Array.isArray(data) && data.some((m) => m.id === msgId && m.mine === true), `${res.status} ${JSON.stringify(data)}`);
+  res = await fetch(`${BASE}/messages?with=01711111111`, { headers: { Authorization: `Bearer ${user2.sessionToken}` } });
+  data = await j(res);
+  check('GET /messages?with=<phone> shows same message to receiver (mine=false)', res.status === 200 && Array.isArray(data) && data.some((m) => m.id === msgId && m.mine === false), `${res.status} ${JSON.stringify(data)}`);
+  res = await fetch(`${BASE}/messages`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user2.sessionToken}` },
+    body: JSON.stringify({ toUserId: me.id, text: 'ভালো আছি, আপনি?' }),
+  });
+  check('receiver can reply (201)', res.status === 201, `${res.status}`);
+  res = await fetch(`${BASE}/messages?with=${user2.user.id}`, { headers: { Authorization: `Bearer ${token}` } });
+  data = await j(res);
+  check('conversation has both messages, oldest first', res.status === 200 && data.length === 2 && data[0].id === msgId && data[1].mine === false, `${res.status} ${JSON.stringify(data)}`);
+  res = await fetch(`${BASE}/messages`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ toUserId: user2.user.id, text: '   ' }),
+  });
+  check('POST /messages empty text rejected (400)', res.status === 400, `${res.status}`);
+  res = await fetch(`${BASE}/messages`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ toUserId: user2.user.id, text: 'x'.repeat(2001) }),
+  });
+  check('POST /messages over 2000 chars rejected (400)', res.status === 400, `${res.status}`);
+  res = await fetch(`${BASE}/messages`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ toUserId: 'u_does_not_exist', text: 'হ্যালো' }),
+  });
+  check('POST /messages unknown receiver rejected (404)', res.status === 404, `${res.status}`);
+  res = await fetch(`${BASE}/messages`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ toUserId: me.id, text: 'নিজেকে' }),
+  });
+  check('POST /messages to self rejected (400)', res.status === 400, `${res.status}`);
+  res = await fetch(`${BASE}/messages?with=${user2.user.id}`);
+  check('GET /messages without token is 401', res.status === 401, `${res.status}`);
+  res = await fetch(`${BASE}/messages`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ toUserId: user2.user.id, text: 'হ্যালো' }),
+  });
+  check('POST /messages without token is 401', res.status === 401, `${res.status}`);
+
   // 13. Logout invalidates the session
   res = await fetch(`${BASE}/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
   check('POST /auth/logout succeeds', res.status === 200, `${res.status}`);
