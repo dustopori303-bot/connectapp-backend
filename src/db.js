@@ -75,6 +75,15 @@ CREATE TABLE IF NOT EXISTS ice_candidates (
   candidate TEXT NOT NULL,
   createdAt INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY,
+  senderId TEXT NOT NULL REFERENCES users(id),
+  receiverId TEXT NOT NULL REFERENCES users(id),
+  text TEXT NOT NULL,
+  createdAt INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_messages_pair ON messages(senderId, receiverId, createdAt);
 `);
 
 function publicUser(row, now = Date.now()) {
